@@ -333,6 +333,66 @@ Context2d::setFillRule(Napi::Value value) {
   cairo_set_fill_rule(_context, rule);
 }
 
+/*
+ * Clip the current path to the band allowed by a single-axis repeat.
+ *
+ * REPEAT_X repeats along x only, so nothing may be painted outside the first
+ * tile row; REPEAT_Y is the vertical counterpart. The pattern itself is still
+ * extended with CAIRO_EXTEND_REPEAT underneath this clip, which keeps fill and
+ * stroke interpreting the same repeat mode identically. Stroke extents (which
+ * include line width and caps) are used when stroking, plain path extents when
+ * filling; the clip is positioned at the extent origin so paths not anchored at
+ * the origin, e.g. a zero-width vertical line, are not clipped away. Returns
+ * true when a clip was installed, in which case the caller must cairo_restore()
+ * once the draw is done.
+ */
+
+bool
+Context2d::clipForSingleAxisRepeat(cairo_pattern_t *pattern, repeat_type_t repeat, bool isStroke) {
+  if (repeat != REPEAT_X && repeat != REPEAT_Y) {
+    return false;
+  }
+
+  cairo_surface_t *patternSurface = nullptr;
+  if (cairo_pattern_get_surface(pattern, &patternSurface) != CAIRO_STATUS_SUCCESS
+      || !patternSurface) {
+    return false;
+  }
+
+  double x1, y1, x2, y2;
+  if (isStroke) {
+    cairo_stroke_extents(_context, &x1, &y1, &x2, &y2);
+  } else {
+    cairo_path_extents(_context, &x1, &y1, &x2, &y2);
+  }
+
+  cairo_save(_context);
+  cairo_path_t *savedPath = cairo_copy_path(_context);
+
+  double rectX, rectY, width, height;
+  if (repeat == REPEAT_X) {
+    // Repeats horizontally: only the first tile-high band may be painted.
+    rectX = x1;
+    rectY = 0;
+    width = x2 - x1;
+    height = cairo_image_surface_get_height(patternSurface);
+  } else {
+    // Repeats vertically: only the first tile-wide band may be painted.
+    rectX = 0;
+    rectY = y1;
+    width = cairo_image_surface_get_width(patternSurface);
+    height = y2 - y1;
+  }
+
+  cairo_new_path(_context);
+  cairo_rectangle(_context, rectX, rectY, width, height);
+  cairo_clip(_context);
+  cairo_append_path(_context, savedPath);
+  cairo_path_destroy(savedPath);
+
+  return true;
+}
+
 void
 Context2d::fill(bool preserve) {
   cairo_pattern_t *new_pattern;
@@ -352,31 +412,8 @@ Context2d::fill(bool preserve) {
     } else if (repeat == REPEAT) {
       cairo_pattern_set_extend(new_pattern, CAIRO_EXTEND_REPEAT);
     } else {
-      cairo_save(_context);
-      cairo_path_t *savedPath = cairo_copy_path(_context);
-      cairo_surface_t *patternSurface = nullptr;
-      cairo_pattern_get_surface(new_pattern, &patternSurface);
-
-      double width, height;
-      if (repeat == REPEAT_X) {
-        double x1, x2;
-        cairo_path_extents(_context, &x1, nullptr, &x2, nullptr);
-        width = x2 - x1;
-        height = cairo_image_surface_get_height(patternSurface);
-      } else {
-        double y1, y2;
-        cairo_path_extents(_context, nullptr, &y1, nullptr, &y2);
-        width = cairo_image_surface_get_width(patternSurface);
-        height = y2 - y1;
-      }
-
-      cairo_new_path(_context);
-      cairo_rectangle(_context, 0, 0, width, height);
-      cairo_clip(_context);
-      cairo_append_path(_context, savedPath);
-      cairo_path_destroy(savedPath);
+      needsRestore = clipForSingleAxisRepeat(new_pattern, repeat, false);
       cairo_pattern_set_extend(new_pattern, CAIRO_EXTEND_REPEAT);
-      needsRestore = true;
     }
     cairo_pattern_destroy(new_pattern);
   } else if (Napi::Object jsGradient; (jsGradient = state->fillGradient.Value())) {
@@ -419,6 +456,7 @@ Context2d::fill(bool preserve) {
 void
 Context2d::stroke(bool preserve) {
   cairo_pattern_t *new_pattern;
+  bool needsRestore = false;
   if (Napi::Object jsPattern; (jsPattern = state->strokePattern.Value())) {
     Pattern *pattern = Pattern::Unwrap(jsPattern);
     new_pattern = pattern->createCairoPattern(state->globalAlpha, state->patternQuality);
@@ -431,7 +469,10 @@ Context2d::stroke(bool preserve) {
     repeat_type_t repeat = pattern->repeat();
     if (NO_REPEAT == repeat) {
       cairo_pattern_set_extend(new_pattern, CAIRO_EXTEND_NONE);
+    } else if (REPEAT == repeat) {
+      cairo_pattern_set_extend(new_pattern, CAIRO_EXTEND_REPEAT);
     } else {
+      needsRestore = clipForSingleAxisRepeat(new_pattern, repeat, true);
       cairo_pattern_set_extend(new_pattern, CAIRO_EXTEND_REPEAT);
     }
     cairo_pattern_destroy(new_pattern);
@@ -463,6 +504,9 @@ Context2d::stroke(bool preserve) {
     hasShadow()
       ? shadow(cairo_stroke)
       : cairo_stroke(_context);
+  }
+  if (needsRestore) {
+    cairo_restore(_context);
   }
 }
 

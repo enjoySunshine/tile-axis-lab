@@ -2040,6 +2040,171 @@ describe('Canvas', function () {
     }
   })
 
+  // Fill, horizontal strokes and vertical strokes must all interpret a
+  // pattern's repeat mode the same way. The tile is 2x1 (red, green) on an 8x6
+  // canvas; grids below describe every pixel as R / G / . (transparent).
+  function makeRgTile () {
+    const tile = createCanvas(2, 1)
+    const tctx = tile.getContext('2d')
+    tctx.fillStyle = '#f00'
+    tctx.fillRect(0, 0, 1, 1)
+    tctx.fillStyle = '#0a0'
+    tctx.fillRect(1, 0, 1, 1)
+    return tile
+  }
+
+  function pixelKind (ctx, x, y) {
+    const d = ctx.getImageData(x, y, 1, 1).data
+    if (d[3] === 0) return '.'
+    if (d[1] > d[0]) return 'G'
+    return 'R'
+  }
+
+  function assertGrid (ctx, expected) {
+    for (let y = 0; y < 6; y++) {
+      for (let x = 0; x < 8; x++) {
+        assert.strictEqual(pixelKind(ctx, x, y), expected[y][x],
+          `pixel (${x}, ${y})`)
+      }
+    }
+  }
+
+  const repeatGrids = {
+    repeat: {
+      fill: [
+        'RGRGRGRG', 'RGRGRGRG', 'RGRGRGRG',
+        'RGRGRGRG', 'RGRGRGRG', 'RGRGRGRG'
+      ],
+      hline: [
+        'RGRGRGRG', '........', '........',
+        'RGRGRGRG', '........', '........'
+      ],
+      vline: [
+        '.G..R...', '.G..R...', '.G..R...',
+        '.G..R...', '.G..R...', '.G..R...'
+      ]
+    },
+    'repeat-x': {
+      fill: [
+        'RGRGRGRG', '........', '........',
+        '........', '........', '........'
+      ],
+      hline: [
+        'RGRGRGRG', '........', '........',
+        '........', '........', '........'
+      ],
+      vline: [
+        '.G..R...', '........', '........',
+        '........', '........', '........'
+      ]
+    },
+    'repeat-y': {
+      fill: [
+        'RG......', 'RG......', 'RG......',
+        'RG......', 'RG......', 'RG......'
+      ],
+      hline: [
+        'RG......', '........', '........',
+        'RG......', '........', '........'
+      ],
+      vline: [
+        '.G......', '.G......', '.G......',
+        '.G......', '.G......', '.G......'
+      ]
+    },
+    'no-repeat': {
+      fill: [
+        'RG......', '........', '........',
+        '........', '........', '........'
+      ],
+      hline: [
+        'RG......', '........', '........',
+        '........', '........', '........'
+      ],
+      vline: [
+        '.G......', '........', '........',
+        '........', '........', '........'
+      ]
+    }
+  }
+
+  Object.keys(repeatGrids).forEach(function (mode) {
+    it(`Context2d#createPattern repeat mode '${mode}' clips fill and stroke alike`, function () {
+      const grids = repeatGrids[mode]
+
+      let canvas = createCanvas(8, 6)
+      let ctx = canvas.getContext('2d')
+      ctx.fillStyle = ctx.createPattern(makeRgTile(), mode)
+      ctx.fillRect(0, 0, 8, 6)
+      assertGrid(ctx, grids.fill)
+
+      canvas = createCanvas(8, 6)
+      ctx = canvas.getContext('2d')
+      ctx.strokeStyle = ctx.createPattern(makeRgTile(), mode)
+      ctx.lineWidth = 1
+      ctx.beginPath()
+      ctx.moveTo(0, 0.5)
+      ctx.lineTo(8, 0.5)
+      ctx.stroke()
+      ctx.beginPath()
+      ctx.moveTo(0, 3.5)
+      ctx.lineTo(8, 3.5)
+      ctx.stroke()
+      assertGrid(ctx, grids.hline)
+
+      canvas = createCanvas(8, 6)
+      ctx = canvas.getContext('2d')
+      ctx.strokeStyle = ctx.createPattern(makeRgTile(), mode)
+      ctx.lineWidth = 1
+      ctx.beginPath()
+      ctx.moveTo(1.5, 0)
+      ctx.lineTo(1.5, 6)
+      ctx.stroke()
+      ctx.beginPath()
+      ctx.moveTo(4.5, 0)
+      ctx.lineTo(4.5, 6)
+      ctx.stroke()
+      assertGrid(ctx, grids.vline)
+    })
+  })
+
+  // The repeat-x band must track the tile's actual height: with a 2px-tall
+  // tile, both the fill and a stroke sitting in the second tile row get two
+  // rows instead of being clipped back to a remembered height of 1.
+  it('Context2d#createPattern repeat-x band follows tile height', function () {
+    function makeRgTile2 () {
+      const tile = createCanvas(2, 2)
+      const tctx = tile.getContext('2d')
+      tctx.fillStyle = '#f00'
+      tctx.fillRect(0, 0, 1, 2)
+      tctx.fillStyle = '#0a0'
+      tctx.fillRect(1, 0, 1, 2)
+      return tile
+    }
+
+    let canvas = createCanvas(8, 6)
+    let ctx = canvas.getContext('2d')
+    ctx.fillStyle = ctx.createPattern(makeRgTile2(), 'repeat-x')
+    ctx.fillRect(0, 0, 8, 6)
+    assertGrid(ctx, [
+      'RGRGRGRG', 'RGRGRGRG', '........',
+      '........', '........', '........'
+    ])
+
+    canvas = createCanvas(8, 6)
+    ctx = canvas.getContext('2d')
+    ctx.strokeStyle = ctx.createPattern(makeRgTile2(), 'repeat-x')
+    ctx.lineWidth = 1
+    ctx.beginPath()
+    ctx.moveTo(0, 1.5)
+    ctx.lineTo(8, 1.5)
+    ctx.stroke()
+    assertGrid(ctx, [
+      '........', 'RGRGRGRG', '........',
+      '........', '........', '........'
+    ])
+  })
+
   it('CanvasPattern stringifies as [object CanvasPattern]', async function () {
     const img = await loadImage(path.join(__dirname, '/fixtures/checkers.png'));
     const canvas = createCanvas(20, 20)

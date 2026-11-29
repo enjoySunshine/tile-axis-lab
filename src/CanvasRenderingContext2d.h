@@ -4,6 +4,7 @@
 
 #include "cairo.h"
 #include "Canvas.h"
+#include "CanvasPattern.h"
 #include "Font.h"
 #include "FontLayout.h"
 #include "color.h"
@@ -186,6 +187,7 @@ class Context2d : public Napi::ObjectWrap<Context2d> {
     void setTextPath(cairo_glyph_t* glyphs, size_t numGlyphs);
     void blur(cairo_surface_t *surface, int radius);
     void shadow(void (fn)(cairo_t *cr));
+    bool clipForSingleAxisRepeat(cairo_pattern_t *pattern, repeat_type_t repeat, bool isStroke);
     void savePath();
     void restorePath();
     void inline setFillRule(Napi::Value value);
